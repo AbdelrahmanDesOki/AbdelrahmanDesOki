@@ -38,7 +38,7 @@ jobs:
 
       - name: Build release APK (signed with the debug key, for testing)
         working-directory: gold-alert/android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64
 
       - name: Rename APK
         run: cp android/app/build/outputs/apk/release/app-release.apk GoldAlert.apk
@@ -51,3 +51,38 @@ jobs:
           prerelease: true
           body: Test APK of Gold Alert. Open this page on your Android phone and tap GoldAlert.apk to install.
           files: gold-alert/GoldAlert.apk
+
+      # Smoke test: install on an emulator, launch, and save the log next to the APK.
+      - name: Enable KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch on emulator and capture log
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            adb install -r gold-alert/GoldAlert.apk
+            adb logcat -c
+            adb shell monkey -p com.goldalert.app -c android.intent.category.LAUNCHER 1
+            sleep 30
+            adb shell pidof com.goldalert.app && echo "APP_STILL_RUNNING=yes" > gold-alert/launch-log.txt || echo "APP_STILL_RUNNING=no" > gold-alert/launch-log.txt
+            adb logcat -d -v brief AndroidRuntime:E ReactNativeJS:V ReactNative:V Expo:V DEBUG:V libc:E '*:S' >> gold-alert/launch-log.txt
+            echo "----- full errors -----" >> gold-alert/launch-log.txt
+            adb logcat -d -v brief '*:E' | tail -300 >> gold-alert/launch-log.txt
+
+      - name: Attach launch log to the release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f launch-log.txt || echo "no log captured" > launch-log.txt
+          gh release upload gold-alert-build-${{ github.run_number }} launch-log.txt --clobber
