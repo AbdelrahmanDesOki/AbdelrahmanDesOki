@@ -73,7 +73,8 @@ jobs:
             adb install -r gold-alert/GoldAlert.apk
             adb logcat -c
             adb shell monkey -p com.goldalert.app -c android.intent.category.LAUNCHER 1
-            sleep 30
+            sleep 45
+            adb exec-out screencap -p > gold-alert/launch-screen.png
             adb shell pidof com.goldalert.app && echo "APP_STILL_RUNNING=yes" > gold-alert/launch-log.txt || echo "APP_STILL_RUNNING=no" > gold-alert/launch-log.txt
             adb logcat -d -v brief AndroidRuntime:E ReactNativeJS:V ReactNative:V Expo:V DEBUG:V libc:E '*:S' >> gold-alert/launch-log.txt
             echo "----- full errors -----" >> gold-alert/launch-log.txt
@@ -86,3 +87,4 @@ jobs:
         run: |
           test -f launch-log.txt || echo "no log captured" > launch-log.txt
           gh release upload gold-alert-build-${{ github.run_number }} launch-log.txt --clobber
+          if [ -f launch-screen.png ]; then gh release upload gold-alert-build-${{ github.run_number }} launch-screen.png --clobber; fi

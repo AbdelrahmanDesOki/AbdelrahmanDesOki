@@ -29,6 +29,14 @@
         {
           "color": "#E2B23C"
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "# WorkManager creates its Room database by reflection; R8 must keep the generated classes.\n-keep class androidx.work.** { *; }\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.room.** { *; }"
+          }
+        }
       ]
     ],
     "backgroundColor": "#0E0F12"
