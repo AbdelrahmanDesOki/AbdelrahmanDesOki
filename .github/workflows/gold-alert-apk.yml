@@ -1,0 +1,53 @@
+name: Build Gold Alert APK
+
+on:
+  push:
+    branches: [ccr-a2c6267c-j0vz4u]
+    paths:
+      - 'gold-alert/**'
+      - '.github/workflows/gold-alert-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gold-alert
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gold-alert/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build release APK (signed with the debug key, for testing)
+        working-directory: gold-alert/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk GoldAlert.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: gold-alert-build-${{ github.run_number }}
+          name: Gold Alert (test build ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          body: Test APK of Gold Alert. Open this page on your Android phone and tap GoldAlert.apk to install.
+          files: gold-alert/GoldAlert.apk
