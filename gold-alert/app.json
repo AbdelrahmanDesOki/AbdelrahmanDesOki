@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Gold Alert",
+    "slug": "gold-alert",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.goldalert.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0E0F12",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "com.goldalert.app"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "color": "#E2B23C"
+        }
+      ]
+    ],
+    "backgroundColor": "#0E0F12"
+  }
+}
