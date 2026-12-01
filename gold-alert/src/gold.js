@@ -76,28 +76,69 @@ export async function fetchSpotUsd() {
 }
 
 // ---------- storage ----------
-const K_HISTORY = 'gold.history.v1';
+// Prices are stored as OHLC bars in USD/oz: { t, o, h, l, c }.
+// The last 24 hours keep 1-minute bars; older data is merged into 15-minute bars.
+const K_BARS = 'gold.bars.v1';
+const K_OLD_HISTORY = 'gold.history.v1';
 const K_ALERTS = 'gold.alerts.v1';
-const MAX_POINTS = 3000;
-const MIN_GAP_MS = 60 * 1000;
+const MIN = 60e3;
+const FINE_WINDOW = 24 * 3600e3;
+const COARSE = 15 * MIN;
+const MAX_BARS = 6000;
+
+const r2 = (v) => Math.round(v * 100) / 100;
+
+export function mergeBars(bars, bucketMs) {
+  const out = [];
+  for (const b of bars) {
+    const t = Math.floor(b.t / bucketMs) * bucketMs;
+    const last = out[out.length - 1];
+    if (last && last.t === t) {
+      last.h = Math.max(last.h, b.h);
+      last.l = Math.min(last.l, b.l);
+      last.c = b.c;
+    } else {
+      out.push({ t, o: b.o, h: b.h, l: b.l, c: b.c });
+    }
+  }
+  return out;
+}
+
+function compact(bars, now) {
+  const cutoff = now - FINE_WINDOW;
+  const old = bars.filter((b) => b.t < cutoff);
+  const fresh = bars.filter((b) => b.t >= cutoff);
+  return [...mergeBars(old, COARSE), ...fresh].slice(-MAX_BARS);
+}
 
 export async function loadHistory() {
   try {
-    return JSON.parse((await AsyncStorage.getItem(K_HISTORY)) || '[]');
+    const raw = await AsyncStorage.getItem(K_BARS);
+    if (raw) return JSON.parse(raw);
+    // One-time migration from the first version's single-price points.
+    const old = JSON.parse((await AsyncStorage.getItem(K_OLD_HISTORY)) || '[]');
+    return old.map((p) => ({ t: Math.floor(p.t / MIN) * MIN, o: p.usd, h: p.usd, l: p.usd, c: p.usd }));
   } catch {
     return [];
   }
 }
 
-export async function addHistoryPoint(usd, t = Date.now()) {
-  const h = await loadHistory();
-  const last = h[h.length - 1];
-  // Keep at most one point per minute.
-  if (last && t - last.t < MIN_GAP_MS) h[h.length - 1] = { t, usd };
-  else h.push({ t, usd });
-  const trimmed = h.slice(-MAX_POINTS);
-  await AsyncStorage.setItem(K_HISTORY, JSON.stringify(trimmed));
-  return trimmed;
+export async function addHistoryPoint(usd, now = Date.now()) {
+  const p = r2(usd);
+  const t = Math.floor(now / MIN) * MIN;
+  let bars = await loadHistory();
+  const last = bars[bars.length - 1];
+  if (last && last.t === t) {
+    last.h = Math.max(last.h, p);
+    last.l = Math.min(last.l, p);
+    last.c = p;
+  } else {
+    bars.push({ t, o: p, h: p, l: p, c: p });
+  }
+  // Compacting rewrites the whole list, so only do it when a new hour starts.
+  if (!last || Math.floor(last.t / 3600e3) !== Math.floor(t / 3600e3)) bars = compact(bars, now);
+  await AsyncStorage.setItem(K_BARS, JSON.stringify(bars));
+  return bars;
 }
 
 export async function loadAlerts() {

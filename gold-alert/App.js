@@ -13,7 +13,7 @@ import {
 import { checkPrice, registerBackground, setupNotifications } from './src/monitor';
 import { C } from './src/theme';
 
-const FOREGROUND_POLL_MS = 60 * 1000;
+const FOREGROUND_POLL_MS = 10 * 1000;
 const RANGES = [
   { key: '1H', ms: 3600e3 },
   { key: '1D', ms: 86400e3 },
@@ -21,12 +21,17 @@ const RANGES = [
   { key: 'All', ms: 0 },
 ];
 
-function Chip({ label, active, onPress }) {
+function Chip({ label, active, onPress, small }) {
   return (
-    <Pressable onPress={onPress} style={[s.chip, active && s.chipOn]}>
+    <Pressable onPress={onPress} style={[s.chip, small && s.chipSmall, active && s.chipOn]}>
       <Text style={[s.chipTxt, active && s.chipTxtOn]}>{label}</Text>
     </Pressable>
   );
+}
+
+function clock(t) {
+  const d = new Date(t);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
 function timeAgo(t) {
@@ -44,20 +49,30 @@ function Main() {
   const [history, setHistory] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const [flash, setFlash] = useState(null); // 'up' | 'down' for a moment after each price change
   const [chartUnit, setChartUnit] = useState('k21');
-  const [range, setRange] = useState('1D');
+  const [chartMode, setChartMode] = useState('candles');
+  const [range, setRange] = useState('1H');
   const [target, setTarget] = useState('');
   const [alertUnit, setAlertUnit] = useState('k21');
   const [bgOk, setBgOk] = useState(true);
   const busy = useRef(false);
+  const lastUsd = useRef(null);
+  const flashTimer = useRef(null);
 
   const refresh = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
-    setLoading(true);
     try {
       const r = await checkPrice();
+      const prev = lastUsd.current;
+      if (prev != null && r.usd !== prev) {
+        setFlash(r.usd > prev ? 'up' : 'down');
+        clearTimeout(flashTimer.current);
+        flashTimer.current = setTimeout(() => setFlash(null), 1200);
+      }
+      lastUsd.current = r.usd;
       setUsd(r.usd);
       setHistory(r.history);
       setAlerts(r.alerts);
@@ -67,31 +82,39 @@ function Main() {
       setError('Could not reach the price service. Pull down to retry.');
     } finally {
       busy.current = false;
-      setLoading(false);
     }
   }, []);
+
+  const pullRefresh = useCallback(async () => {
+    setPulling(true);
+    await refresh();
+    setPulling(false);
+  }, [refresh]);
 
   useEffect(() => {
     (async () => {
       const h = await loadHistory();
       setHistory(h);
       if (h.length) {
-        setUsd(h[h.length - 1].usd);
-        setUpdated(h[h.length - 1].t);
+        setUsd(h[h.length - 1].c);
+        lastUsd.current = h[h.length - 1].c;
       }
       setAlerts(await loadAlerts());
+      // Load the price first, so it shows while the notification prompt is open.
+      refresh();
       await setupNotifications().catch(() => false);
       setBgOk(await registerBackground());
-      refresh();
     })();
-    const id = setInterval(refresh, FOREGROUND_POLL_MS);
+    const id = setInterval(() => {
+      if (AppState.currentState === 'active') refresh();
+    }, FOREGROUND_POLL_MS);
     const sub = AppState.addEventListener('change', (st) => st === 'active' && refresh());
-    return () => { clearInterval(id); sub.remove(); };
+    return () => { clearInterval(id); sub.remove(); clearTimeout(flashTimer.current); };
   }, [refresh]);
 
   // Change over the last 24h, using the oldest stored point within that window.
   const dayAgo = history.find((p) => p.t >= Date.now() - 86400e3);
-  const change = usd && dayAgo && dayAgo.t < (updated || 0) ? ((usd - dayAgo.usd) / dayAgo.usd) * 100 : null;
+  const change = usd && dayAgo && history.length > 1 ? ((usd - dayAgo.o) / dayAgo.o) * 100 : null;
 
   const addAlert = async () => {
     const v = parseFloat(target.replace(',', '.'));
@@ -136,13 +159,18 @@ function Main() {
       <ScrollView
         contentContainerStyle={s.scroll}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={loading && !!usd} onRefresh={refresh} tintColor={C.gold} />}
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={pullRefresh} tintColor={C.gold} />}
       >
         <View style={s.header}>
           <Text style={s.title}>Gold</Text>
-          <Text style={s.updated}>
-            {loading && !usd ? 'Loading…' : updated ? `Updated ${timeAgo(updated)}` : ''}
-          </Text>
+          {updated && !error ? (
+            <View style={s.row}>
+              <View style={s.liveDot} />
+              <Text style={s.updated}>Live · {clock(updated)}</Text>
+            </View>
+          ) : (
+            <Text style={s.updated}>{error ? 'Offline' : 'Loading…'}</Text>
+          )}
         </View>
 
         {/* Ounce in USD */}
@@ -150,7 +178,9 @@ function Main() {
           <Text style={s.label}>Spot price · 1 troy ounce</Text>
           {usd ? (
             <View style={s.row}>
-              <Text style={s.heroPrice}>${fmt('usd_oz', usd)}</Text>
+              <Text style={[s.heroPrice, flash && { color: flash === 'up' ? C.up : C.down }]}>
+                ${fmt('usd_oz', usd)}
+              </Text>
               {change != null && (
                 <Text style={[s.change, { color: change >= 0 ? C.up : C.down }]}>
                   {change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(2)}%
@@ -169,7 +199,9 @@ function Main() {
           {KARATS.map((k) => (
             <View key={k.key} style={[s.card, s.karat]}>
               <Text style={s.karatLabel}>{k.label}</Text>
-              <Text style={s.karatPrice}>{usd ? gramOmr(usd, k.purity).toFixed(3) : '—'}</Text>
+              <Text style={[s.karatPrice, flash && { color: flash === 'up' ? C.up : C.down }]}>
+                {usd ? gramOmr(usd, k.purity).toFixed(3) : '—'}
+              </Text>
               <Text style={s.omr}>OMR</Text>
             </View>
           ))}
@@ -177,18 +209,26 @@ function Main() {
 
         {/* Chart */}
         <View style={s.card}>
-          <View style={[s.row, { justifyContent: 'space-between', marginBottom: 10 }]}>
-            <View style={s.row}>
-              {UNITS.map((u) => (
-                <Chip key={u.key} label={u.short} active={chartUnit === u.key} onPress={() => setChartUnit(u.key)} />
+          <View style={[s.row, { marginBottom: 10 }]}>
+            {UNITS.map((u) => (
+              <Chip key={u.key} label={u.short} active={chartUnit === u.key} onPress={() => setChartUnit(u.key)} />
+            ))}
+          </View>
+          <Chart bars={history} unit={chartUnit} rangeMs={rangeMs} mode={chartMode} width={chartW} />
+          <View style={[s.row, { justifyContent: 'space-between', marginTop: 10, flexWrap: 'nowrap' }]}>
+            <View style={[s.row, { flexWrap: 'nowrap' }]}>
+              {RANGES.map((r) => (
+                <Chip key={r.key} label={r.key} active={range === r.key} onPress={() => setRange(r.key)} small />
               ))}
             </View>
-          </View>
-          <Chart history={history} unit={chartUnit} rangeMs={rangeMs} width={chartW} />
-          <View style={[s.row, { justifyContent: 'center', marginTop: 8 }]}>
-            {RANGES.map((r) => (
-              <Chip key={r.key} label={r.key} active={range === r.key} onPress={() => setRange(r.key)} />
-            ))}
+            <View style={[s.row, s.segment]}>
+              <Pressable onPress={() => setChartMode('candles')} style={[s.segBtn, chartMode === 'candles' && s.segOn]}>
+                <Text style={[s.segTxt, chartMode === 'candles' && s.segTxtOn]}>Candles</Text>
+              </Pressable>
+              <Pressable onPress={() => setChartMode('line')} style={[s.segBtn, chartMode === 'line' && s.segOn]}>
+                <Text style={[s.segTxt, chartMode === 'line' && s.segTxtOn]}>Line</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
 
@@ -246,7 +286,7 @@ function Main() {
         </View>
 
         <Text style={s.footer}>
-          Checks every minute while open{bgOk ? ', and about every 15 min in the background (the phone decides the exact timing)' : '. Background checks are not available on this device'}.
+          Updates every 10 seconds while open{bgOk ? ', and about every 15 min in the background (the phone decides the exact timing)' : '. Background checks are not available on this device'}.
           {'\n'}OMR at the fixed peg 1 USD = {USD_TO_OMR} OMR. Spot prices exclude making charges.
         </Text>
       </ScrollView>
@@ -267,7 +307,14 @@ const s = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 40 },
   header: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 14 },
   title: { color: C.text, fontSize: 30, fontWeight: '700' },
-  updated: { color: C.muted, fontSize: 12 },
+  updated: { color: C.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: C.up, marginRight: 6 },
+  chipSmall: { paddingHorizontal: 9, marginRight: 4 },
+  segment: { backgroundColor: C.cardHi, borderRadius: 8, padding: 2, flexWrap: 'nowrap' },
+  segBtn: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 },
+  segOn: { backgroundColor: C.border },
+  segTxt: { color: C.muted, fontSize: 12, fontWeight: '600' },
+  segTxtOn: { color: C.text },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
   card: { backgroundColor: C.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: C.border, marginBottom: 12 },
   hero: { borderColor: C.goldDim },

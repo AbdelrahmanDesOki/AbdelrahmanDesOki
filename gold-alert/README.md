@@ -9,7 +9,7 @@ notification when it reaches a price you set, so you don't have to keep checking
 
 - Spot price of **1 troy ounce in USD**, with the change over the last 24 h
 - Price **per gram in OMR** for **24K, 21K and 18K**
-- A chart of the stored prices (USD/oz or any karat in OMR) for 1H / 1D / 1W / All
+- A chart (USD/oz or any karat in OMR) as **candlesticks** (green up, red down) or a **line** (green when the range is up, red when down), for 1H / 1D / 1W / All
 - **Price alerts**: pick a unit (USD/oz, 24K, 21K or 18K OMR/g), type a target and tap **Add**.
   The app works out the direction itself: a target above today's price waits for the price to rise to it,
   and a target below waits for it to fall to it. Each alert fires once and then pauses. Tap **Re-arm** to use it again.
@@ -27,14 +27,14 @@ These are spot values. Shop prices also include making charges and margin.
 
 ## How often it checks
 
-- **While the app is open:** every minute, when you pull down to refresh, and each time you return to the app.
+- **While the app is open:** every 10 seconds, when you pull down to refresh, and each time you return to the app.
 - **In the background:** about every 15 minutes, using `expo-background-task`. 15 minutes is the shortest
   interval the OS allows. **Android** usually keeps close to it.
   **iOS** decides when background tasks run and may run them much less often.
   Phones with aggressive battery savers (Xiaomi, Huawei, Samsung "sleeping apps") can stop background checks:
   set battery usage for Gold Alert to *Unrestricted*.
 
-The chart only has data from the times the app has checked, so it fills in as you use it.
+Prices are saved as 1-minute candles (15-minute candles for data older than a day). The chart only has data from the times the app has checked, so it fills in while the app is open.
 
 ## Run it
 

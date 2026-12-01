@@ -8,6 +8,6 @@ export const C = {
   muted: '#8B8F98',
   gold: '#E2B23C',
   goldDim: '#3A3020',
-  up: '#4CC38A',
-  down: '#E5636A',
+  up: '#2EBD85',
+  down: '#F6465D',
 };
